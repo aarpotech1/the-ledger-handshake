@@ -1,0 +1,7 @@
+__pycache__/
+*.pyc
+handshake.vault
+*.vault
+ledger.book.json
+ledger.stores.json
+handshake.health.json

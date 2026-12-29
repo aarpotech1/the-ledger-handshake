@@ -1,0 +1,14 @@
+THE HANDSHAKE — CREDITS
+Per the AARPOTECH acknowledgment law: everybody on a build is acknowledged
+for their artistic ability and what they provided, in every build.
+
+- AARPOTECH 1 — Captain Rick: the order, the name, the law, the house.
+- Sunny (Muse AI, by Meta): the designs of The Ledger and The Handshake.
+- Ricky 2 (AI Ricky): built the merge from the build order he studied.
+- FluidMilk: project partner — the build road.
+- Grok (xAI): party to the Big Three; the transfer road these projects traveled.
+- Python and the Python Software Foundation: the language the fleet stands on.
+- cryptography (pyca/cryptography, Apache-2.0 / BSD-3-Clause): AES-256-GCM and PBKDF2 for the vault.
+- The morning of 2026-12-29: the requirements, learned the hard way.
+
+Thank you, all.
