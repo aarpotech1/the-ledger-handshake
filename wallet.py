@@ -35,7 +35,28 @@ def _in_period(stamp: str, period: str, today: datetime.date) -> bool:
     return True
 
 
-def totals(book, period: str = "all time", today: datetime.date | None = None) -> dict:
+def _pending_by_store(stores_reg) -> dict[str, dict]:
+    """Pending payouts as each store was last read — value, source, read time and its gate."""
+    out: dict[str, dict] = {}
+    if stores_reg is None:
+        return out
+    for row in stores_reg.rows():
+        reading = row.get("reading") if isinstance(row.get("reading"), dict) else {}
+        figures = reading.get("figures") if isinstance(reading.get("figures"), dict) else {}
+        payouts = figures.get("payouts") if isinstance(figures.get("payouts"), dict) else {}
+        gate = figures.get("payout_gate") if isinstance(figures.get("payout_gate"), dict) else {}
+        value = payouts.get("value")
+        if isinstance(value, (int, float)) and not isinstance(value, bool):
+            out[row["name"]] = {
+                "pending": round(float(value), 2),
+                "source": payouts.get("source", "NOT READ"),
+                "read_at": payouts.get("read_at", ""),
+                "gate": gate.get("value", "NOT READ") if isinstance(gate, dict) else "NOT READ",
+            }
+    return out
+
+
+def totals(book, period: str = "all time", today: datetime.date | None = None, stores_reg=None) -> dict:
     """The money screen's figures for one period, per store and summed."""
     today = today or datetime.date.today()
     lines: dict[str, dict] = {}
@@ -61,6 +82,32 @@ def totals(book, period: str = "all time", today: datetime.date | None = None) -
         line["net"] = round(line["net"] + record["net"], 2)
 
     rows = sorted(lines.values(), key=lambda item: item["store"].lower())
+    pending = _pending_by_store(stores_reg)
+    for store, row in pending.items():
+        line = lines.get(store)
+        if line is None:
+            if row["pending"] == 0.0:
+                continue
+            line = {
+                "store": store,
+                "sales": 0.0,
+                "donations": 0.0,
+                "fees": 0.0,
+                "net": 0.0,
+                "sales_count": 0,
+                "donation_count": 0,
+            }
+            rows.append(line)
+        line["pending"] = row["pending"]
+    for line in rows:
+        line.setdefault("pending", 0.0)
+    rows.sort(key=lambda item: item["store"].lower())
+    pending_rows = [
+        {"store": store, **row}
+        for store, row in sorted(pending.items(), key=lambda pair: pair[0].lower())
+        if row["pending"] > 0.0 or any(line["store"] == store for line in rows)
+    ]
+    pending_payouts = round(sum(row["pending"] for row in pending.values()), 2)
     cash_rows = [dict(row) for row in book.cash() if _in_period(row["read_at"], period, today)]
     cash_total = round(sum(row["amount"] for row in cash_rows), 2)
     sales = round(sum(row["sales"] for row in rows), 2)
@@ -74,7 +121,9 @@ def totals(book, period: str = "all time", today: datetime.date | None = None) -
         "donations": donations,
         "fees": fees,
         "net": net,
+        "pending_payouts": pending_payouts,
+        "pending_rows": pending_rows,
         "cash": cash_rows,
         "cash_total": cash_total,
-        "one_total": round(net + cash_total, 2),
+        "one_total": round(net + pending_payouts + cash_total, 2),
     }

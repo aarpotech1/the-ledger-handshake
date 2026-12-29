@@ -10,9 +10,11 @@ One line: *Every store on one page, every dollar counted, zero counted as zero �
 - **One handshake between them** — the Ledger holds no passwords of its own: it asks the open vault for the key it needs, uses it, and keeps nothing.
 
 ## Status
-THE GUMROAD READER HAS LANDED — the Handshake's vault and verifier carried in with their counted tests; the merged window (`face.py`), the ledger book, wallet, stores, bell, Health Check and the handshake bridge built for the merge; and the Gumroad reader now reads the owner's own Gumroad through the open vault's key. Put a Gumroad entry in the Vault tab with the API access token as its password, then press **Read Gumroad** on the Stores tab. The eBay reader joins next; the roadmap at the bottom of the chat carries the steps.
+THE FULL BUILD HAS LANDED — the Handshake's vault and verifier carried in with their counted tests; the merged window (`face.py`), the ledger book, wallet, stores, bell, Health Check and the handshake bridge; the Gumroad and eBay readers through the open vault's key; the Watch (sweep at 08:46 by default, full read on opening, report on change only, the first-sale bell); and the wallet's money screen with pending payouts rolled into the one total.
 
-To run: `pip install -r requirements.txt`, then `python3 face.py`. Tests: `python3 tests/test_vault.py`, `python3 tests/test_verifier.py`, `python3 tests/test_book.py`, `python3 tests/test_gumroad.py`.
+Put a Gumroad entry in the Vault tab with its API access token as the password and an eBay entry with its OAuth token, then press **Read Gumroad**, **Read eBay**, or just turn the book ON — the Watch sweeps at its time and rings the bell on what moved.
+
+To run: `pip install -r requirements.txt`, then `python3 face.py`. Tests: `python3 tests/test_vault.py`, `python3 tests/test_verifier.py`, `python3 tests/test_book.py`, `python3 tests/test_gumroad.py`, `python3 tests/test_ebay.py`, `python3 tests/test_watch.py`.
 
 ## Files
 - `face.py` — the one window: ON/OFF switch, Wallet, Stores, Vault, Health
@@ -20,6 +22,8 @@ To run: `pip install -r requirements.txt`, then `python3 face.py`. Tests: `pytho
 - `handshake_bridge.py` — the Ledger asks the open vault for a key and keeps nothing
 - `book.py`, `wallet.py`, `stores.py`, `bell.py` — the Ledger: records, money screen, stores and health, alerts and sounds
 - `gumroad.py` — the Gumroad reader: listings with the duplicate alarm, traffic, sales, fees, payouts and their gates, store health; the key comes from the open vault and is kept nowhere
+- `ebay.py` — the eBay reader on the same rules, through eBay's Sell and Finances APIs
+- `watch.py` — the Watch: the sweep schedule, the dark span, change-only alerts
 - `health.py` — the Health Check: stale-key alarm and Account Map
 - `tests/` — the counted tests
 

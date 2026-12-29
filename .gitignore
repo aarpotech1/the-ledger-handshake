@@ -4,4 +4,5 @@ handshake.vault
 *.vault
 ledger.book.json
 ledger.stores.json
+ledger.watch.json
 handshake.health.json

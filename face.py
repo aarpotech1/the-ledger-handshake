@@ -17,6 +17,7 @@ from tkinter import messagebox, ttk
 
 import bell
 import book
+import ebay
 import gumroad
 import handshake_bridge
 import health
@@ -24,6 +25,7 @@ import stores
 import vault
 import verifier
 import wallet
+import watch
 
 BG = "#f4efe2"
 PANEL = "#fffdf7"
@@ -46,6 +48,8 @@ def _family() -> str:
 class LedgerHandshakeFace:
     """The window: the switch, the wallet, the stores, the vault and the health check."""
 
+    READERS = (("Gumroad", gumroad), ("eBay", ebay))
+
     def __init__(self, root: tk.Tk, vault_path: str | None = None,
                  book_path: str | None = None, stores_path: str | None = None,
                  health_path: str | None = None):
@@ -60,6 +64,7 @@ class LedgerHandshakeFace:
         self.stores = stores.Stores(stores_path)
         self.health = health.Health(health_path)
         self.bell = bell.Bell(self._ring)
+        self.watch = watch.Watch()
         self.selected_index: int | None = None
         self.form_vars: dict[str, tk.StringVar] = {}
         self.gate_vars: list[tk.StringVar] = []
@@ -89,6 +94,7 @@ class LedgerHandshakeFace:
         self._build_resting()
         self._build_tabs()
         self._show_resting()
+        self.root.after(30000, self._watch_tick)
 
     # -- helpers ---------------------------------------------------------
 
@@ -178,6 +184,7 @@ class LedgerHandshakeFace:
         self._refresh_all()
         self.sound("tap")
         self._say("ON. The wallet counts, the stores stand on one page, the Handshake keeps the keys.")
+        self.root.after(300, self._on_open_read)
 
     # -- the tabs --------------------------------------------------------
 
@@ -233,7 +240,7 @@ class LedgerHandshakeFace:
         figures.pack(fill="x", padx=20, pady=(10, 16))
         for key, title in (
             ("sales", "Sales"), ("donations", "Donations"), ("fees", "Fees kept"),
-            ("net", "Net"), ("cash_total", "Owner-entered cash"),
+            ("net", "Net"), ("pending_payouts", "Pending payouts"), ("cash_total", "Owner-entered cash"),
         ):
             cell = tk.Frame(figures, bg=PANEL)
             cell.pack(side="left", padx=(0, 26))
@@ -242,9 +249,15 @@ class LedgerHandshakeFace:
             value.pack(anchor="w")
             self.wallet_figures[key] = value
 
+        self.pending_note_var = tk.StringVar(value="Pending payouts: nothing read yet.")
+        tk.Label(
+            panel, textvariable=self.pending_note_var, font=self.font(11), bg=PANEL, fg=MUTED,
+            anchor="w", justify="left", wraplength=1020,
+        ).pack(anchor="w", padx=20, pady=(0, 12))
+
         self.wallet_tree = self._make_tree(
-            self.tab_wallet, ("store", "sales", "donations", "fees", "net"),
-            ("Store", "Sales", "Donations", "Fees", "Net"), height=6,
+            self.tab_wallet, ("store", "sales", "donations", "fees", "net", "pending"),
+            ("Store", "Sales", "Donations", "Fees", "Net", "Pending payouts"), height=6,
         )
         tk.Label(
             self.tab_wallet, text="Owner-entered cash positions (by hand, in their own labeled rows)",
@@ -256,9 +269,9 @@ class LedgerHandshakeFace:
         )
 
     def _refresh_wallet(self) -> None:
-        data = wallet.totals(self.book, self.period_var.get())
+        data = wallet.totals(self.book, self.period_var.get(), stores_reg=self.stores)
         self.one_total_label.config(text=f"${data['one_total']:.2f}")
-        for key in ("sales", "donations", "fees", "net", "cash_total"):
+        for key in ("sales", "donations", "fees", "net", "pending_payouts", "cash_total"):
             self.wallet_figures[key].config(text=f"${data[key]:.2f}")
         for tree in (self.wallet_tree, self.cash_tree):
             for item in tree.get_children():
@@ -266,10 +279,18 @@ class LedgerHandshakeFace:
         for line in data["lines"]:
             self.wallet_tree.insert("", "end", values=(
                 line["store"], f"${line['sales']:.2f}", f"${line['donations']:.2f}",
-                f"${line['fees']:.2f}", f"${line['net']:.2f}",
+                f"${line['fees']:.2f}", f"${line['net']:.2f}", f"${line.get('pending', 0.0):.2f}",
             ))
         for row in data["cash"]:
             self.cash_tree.insert("", "end", values=(row["label"], f"${row['amount']:.2f}", row["read_at"]))
+        pending_rows = data.get("pending_rows", [])
+        if pending_rows:
+            self.pending_note_var.set("Pending payouts as last read: " + " · ".join(
+                f"{row['store']} ${row['pending']:.2f} [{row['source']} · read {row['read_at']}] — gate: {row['gate']}"
+                for row in pending_rows
+            ))
+        else:
+            self.pending_note_var.set("Pending payouts: nothing read yet.")
 
     # -- the stores tab (the Ledger) -------------------------------------
 
@@ -282,15 +303,33 @@ class LedgerHandshakeFace:
             ("Set Health…", self._set_health_dialog),
             ("Record Sale or Donation…", self._record_dialog),
             ("Add Cash Position…", self._cash_dialog),
-            ("Check Key in Vault", self._check_key),
-            ("Read Gumroad", self._read_gumroad),
-            ("Gumroad Reading…", self._show_gumroad_reading),
         ):
             tk.Button(
                 top, text=text, font=self.font(12, "bold"), bg="#e2dac6", fg=INK,
                 activebackground="#d6cdb6", padx=8, pady=6, relief="raised", bd=2,
                 cursor="hand2", command=command,
             ).pack(side="left", padx=(8, 0))
+
+        row2 = tk.Frame(self.tab_stores, bg=BG)
+        row2.pack(fill="x", pady=(0, 4))
+        for text, command in (
+            ("Check Key in Vault", self._check_key),
+            ("Read Gumroad", self._read_gumroad),
+            ("Gumroad Reading…", self._show_gumroad_reading),
+            ("Read eBay", self._read_ebay),
+            ("eBay Reading…", self._show_ebay_reading),
+            ("Watch…", self._watch_dialog),
+        ):
+            tk.Button(
+                row2, text=text, font=self.font(12, "bold"), bg="#e2dac6", fg=INK,
+                activebackground="#d6cdb6", padx=8, pady=6, relief="raised", bd=2,
+                cursor="hand2", command=command,
+            ).pack(side="left", padx=(8, 0))
+        self.watch_var = tk.StringVar(value="The Watch — the schedule is read when the book turns ON.")
+        tk.Label(
+            self.tab_stores, textvariable=self.watch_var, font=self.font(11), bg=BG, fg=MUTED,
+            anchor="w", justify="left", wraplength=1020,
+        ).pack(fill="x", pady=(2, 2))
 
         self.stores_tree = self._make_tree(
             self.tab_stores, ("store", "flag", "note", "source", "read_at"),
@@ -476,37 +515,58 @@ class LedgerHandshakeFace:
         self.sound("ok")
         self._say(f"The vault handed over the key for {name} — used for this one check, and kept nothing.")
 
-    def _read_gumroad(self) -> None:
+    def _read_store(self, name: str, reader):
+        """Read one store through the open vault's key. Returns (result, error text)."""
         try:
-            result = gumroad.refresh(self.vault, self.stores, self.book)
+            return reader.refresh(self.vault, self.stores, self.book), None
         except handshake_bridge.KeyUnavailable as exc:
-            self.sound("error")
-            message = str(exc) + "\n\nAdd a Gumroad entry in the Vault tab with the access token as its password."
-            self._say(message.split("\n")[0])
-            messagebox.showinfo("THE LEDGER HANDSHAKE", message)
-            return
+            return None, str(exc)
         except stores.RateLimited as exc:
+            return None, str(exc)
+
+    def _ring_sales(self, name: str, result) -> None:
+        prior_sales = sum(1 for item in self.book.records() if item["store"] == name and item["kind"] == "sale")
+        for sale in result.get("new_sales", []):
+            first = prior_sales == 0
+            prior_sales += 1
+            self.bell.sale(name, sale["item"], sale["amount"], first)
+
+    def _read_one(self, name: str, reader) -> None:
+        result, error = self._read_store(name, reader)
+        if error is not None:
             self.sound("error")
-            self._say(str(exc))
-            messagebox.showwarning("THE LEDGER HANDSHAKE", str(exc))
-            self._refresh_all()
+            self._say(error)
+            token_word = "access token" if name == "Gumroad" else "OAuth token"
+            messagebox.showinfo(
+                "THE LEDGER HANDSHAKE",
+                f"{error}\n\nAdd a {name} entry in the Vault tab with the {token_word} as its password.",
+            )
             return
+        self._ring_sales(name, result)
+        for alert in self.watch.observe(name, result["reading"]):
+            self.bell.alert(alert["kind"], alert["message"])
         book.save_book(self.book, self.book_path)
         self._refresh_all()
         self.sound("ok")
-        self._say(f"Gumroad read at {result['reading']['read_at']} — {result['recorded']} new sale(s) recorded.")
-        self._show_reading(result["reading"], result["recorded"])
+        self._say(f"{name} read at {result['reading']['read_at']} — {result['recorded']} new sale(s) recorded.")
+        self._show_reading(name, reader, result["reading"], result["recorded"])
 
-    def _show_gumroad_reading(self) -> None:
-        store = self.stores.get(gumroad.STORE)
+    def _read_gumroad(self) -> None:
+        self._read_one("Gumroad", gumroad)
+
+    def _read_ebay(self) -> None:
+        self._read_one("eBay", ebay)
+
+    def _show_store_reading(self, name: str, reader) -> None:
+        store = self.stores.get(name)
         reading = store.get("reading") if store else None
         if not isinstance(reading, dict) or not reading.get("figures"):
             self.sound("tap")
-            self._say("Nothing has been read from Gumroad yet — press Read Gumroad.")
+            self._say(f"Nothing has been read from {name} yet — press Read {name}.")
             return
-        self._show_reading({
-            "store": gumroad.STORE,
-            "source": reading.get("source", gumroad.SOURCE),
+        self._show_reading(name, reader, {
+            "store": name,
+            "source": reading.get("source", stores.NOT_READ),
             "read_at": reading.get("read_at", stores.NOT_READ),
             "figures": reading.get("figures", {}),
             "notes": reading.get("notes", []),
@@ -514,16 +574,22 @@ class LedgerHandshakeFace:
             "health_note": store.get("health_note", stores.NOT_READ),
         }, None)
 
-    def _show_reading(self, reading: dict, recorded) -> None:
+    def _show_gumroad_reading(self) -> None:
+        self._show_store_reading("Gumroad", gumroad)
+
+    def _show_ebay_reading(self) -> None:
+        self._show_store_reading("eBay", ebay)
+
+    def _show_reading(self, name: str, reader, reading: dict, recorded) -> None:
         dialog = tk.Toplevel(self.root)
-        dialog.title("THE LEDGER HANDSHAKE — Gumroad reading")
+        dialog.title(f"THE LEDGER HANDSHAKE — {name} reading")
         dialog.configure(bg=PANEL)
         dialog.transient(self.root)
         dialog.geometry("820x500")
-        tk.Label(dialog, text="Gumroad — the reading", font=self.font(20, "bold"), bg=PANEL, fg=INK).pack(
+        tk.Label(dialog, text=f"{name} — the reading", font=self.font(20, "bold"), bg=PANEL, fg=INK).pack(
             anchor="w", padx=20, pady=(16, 4)
         )
-        lines = gumroad.reading_lines(reading)
+        lines = reader.reading_lines(reading)
         if recorded is not None:
             lines.append(f"New sales recorded in the Ledger: {recorded}.")
         text = tk.Text(dialog, font=("Courier", 12), bg="#ffffff", fg=INK, wrap="word", relief="flat")
@@ -535,6 +601,70 @@ class LedgerHandshakeFace:
             activebackground="#d6cdb6", padx=14, pady=8, relief="raised", bd=2,
             cursor="hand2", command=dialog.destroy,
         ).pack(anchor="e", padx=20, pady=(0, 14))
+
+    # -- the Watch -------------------------------------------------------
+
+    def _on_open_read(self) -> None:
+        if self.is_on:
+            self._read_all_stores("the full read on opening")
+        self._refresh_watch_label()
+
+    def _watch_tick(self) -> None:
+        if self.is_on and self.watch.due():
+            self.watch.mark_swept()
+            self._refresh_watch_label()
+            self._read_all_stores("the sweep")
+        self.root.after(30000, self._watch_tick)
+
+    def _read_all_stores(self, reason: str) -> None:
+        if not self.vault.is_open:
+            self._say("No store can be read while the vault is sealed — open it on the Vault tab for the keys.")
+            return
+        if not any(handshake_bridge.has_key(self.vault, name) for name, _ in self.READERS):
+            self._say(f"No Gumroad or eBay key stands in the vault yet for {reason} — add one on the Vault tab.")
+            return
+        for name, reader in self.READERS:
+            if not handshake_bridge.has_key(self.vault, name):
+                continue
+            result, error = self._read_store(name, reader)
+            if error is not None:
+                self._say(f"{name}: {error}")
+                continue
+            self._ring_sales(name, result)
+            for alert in self.watch.observe(name, result["reading"]):
+                self.bell.alert(alert["kind"], alert["message"])
+        book.save_book(self.book, self.book_path)
+        self._refresh_all()
+        self.sound("ok")
+        self._say(f"{reason[:1].upper()}{reason[1:]} done — every figure carries its source and the time it was read.")
+
+    def _watch_dialog(self) -> None:
+        def done(values):
+            self.watch.set_sweep_at(values["sweep_at"])
+            self.watch.set_dark_after_hours(values["dark_after"])
+            self._refresh_watch_label()
+            self.sound("ok")
+            self._say(
+                f"The Watch: sweep at {self.watch.sweep_at} daily, a store dark after {self.watch.dark_after_hours} hour(s)."
+            )
+        self._form_dialog(
+            "The Watch",
+            "The house's morning check: a sweep on the schedule you set (08:46 by default), a full read whenever the book opens, and a report only when something moved.",
+            [
+                ("sweep_at", "Sweep time each day (HH:MM)", self.watch.sweep_at, None),
+                ("dark_after", "A store gone dark after (hours without readable data)", str(self.watch.dark_after_hours), None),
+            ],
+            done,
+        )
+
+    def _refresh_watch_label(self) -> None:
+        if not hasattr(self, "watch_var"):
+            return
+        last = self.watch.last_sweep or "never"
+        self.watch_var.set(
+            f"The Watch — sweep at {self.watch.sweep_at} daily · store dark after {self.watch.dark_after_hours} hour(s) "
+            f"· last sweep: {last} · report on change only"
+        )
 
     # -- the vault tab (the Handshake) -----------------------------------
 
@@ -1098,6 +1228,7 @@ class LedgerHandshakeFace:
         self._refresh_stores()
         self._refresh_vault()
         self._refresh_health()
+        self._refresh_watch_label()
 
     def _on_close(self) -> None:
         if self.vault.is_open:

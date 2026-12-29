@@ -274,16 +274,17 @@ def refresh(vault_obj, stores_reg: stores.Stores, book_obj: book.Book, get=None,
         if record["source"] == SOURCE
     }
     recorded = 0
+    new_sales: list[dict] = []
     for row in reading["sales_rows"]:
         marker = (STORE, row["item"], row["amount"], row["read_at"])
         if marker in known:
             continue
-        book_obj.record(
+        new_sales.append(book_obj.record(
             STORE, row["item"], row["amount"], row["fees"], kind="sale", source=SOURCE, read_at=row["read_at"]
-        )
+        ))
         known.add(marker)
         recorded += 1
-    return {"reading": reading, "recorded": recorded}
+    return {"reading": reading, "recorded": recorded, "new_sales": new_sales}
 
 
 def _money_text(value) -> str:
