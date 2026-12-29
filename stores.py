@@ -85,6 +85,7 @@ class Stores:
                     "source": str(item.get("source", NOT_READ)),
                     "read_at": str(item.get("read_at", "")),
                     "listings": [dict(listing) for listing in item.get("listings", []) if isinstance(listing, dict)],
+                    "reading": dict(item.get("reading", {})) if isinstance(item.get("reading"), dict) else {},
                 })
 
     def _read(self) -> dict:
@@ -164,3 +165,9 @@ class Stores:
         self._stores[index]["read_at"] = str(read_at or _now_stamp())
         self.save()
         return duplicate_listings(self._stores[index]["listings"])
+
+    def set_reading(self, name: str, reading: dict) -> None:
+        """Keep the last reading's figures (each stamped with its source and read time)."""
+        index = self._index(name)
+        self._stores[index]["reading"] = dict(reading) if isinstance(reading, dict) else {}
+        self.save()

@@ -17,6 +17,7 @@ from tkinter import messagebox, ttk
 
 import bell
 import book
+import gumroad
 import handshake_bridge
 import health
 import stores
@@ -282,6 +283,8 @@ class LedgerHandshakeFace:
             ("Record Sale or Donation…", self._record_dialog),
             ("Add Cash Position…", self._cash_dialog),
             ("Check Key in Vault", self._check_key),
+            ("Read Gumroad", self._read_gumroad),
+            ("Gumroad Reading…", self._show_gumroad_reading),
         ):
             tk.Button(
                 top, text=text, font=self.font(12, "bold"), bg="#e2dac6", fg=INK,
@@ -472,6 +475,66 @@ class LedgerHandshakeFace:
             return
         self.sound("ok")
         self._say(f"The vault handed over the key for {name} — used for this one check, and kept nothing.")
+
+    def _read_gumroad(self) -> None:
+        try:
+            result = gumroad.refresh(self.vault, self.stores, self.book)
+        except handshake_bridge.KeyUnavailable as exc:
+            self.sound("error")
+            message = str(exc) + "\n\nAdd a Gumroad entry in the Vault tab with the access token as its password."
+            self._say(message.split("\n")[0])
+            messagebox.showinfo("THE LEDGER HANDSHAKE", message)
+            return
+        except stores.RateLimited as exc:
+            self.sound("error")
+            self._say(str(exc))
+            messagebox.showwarning("THE LEDGER HANDSHAKE", str(exc))
+            self._refresh_all()
+            return
+        book.save_book(self.book, self.book_path)
+        self._refresh_all()
+        self.sound("ok")
+        self._say(f"Gumroad read at {result['reading']['read_at']} — {result['recorded']} new sale(s) recorded.")
+        self._show_reading(result["reading"], result["recorded"])
+
+    def _show_gumroad_reading(self) -> None:
+        store = self.stores.get(gumroad.STORE)
+        reading = store.get("reading") if store else None
+        if not isinstance(reading, dict) or not reading.get("figures"):
+            self.sound("tap")
+            self._say("Nothing has been read from Gumroad yet — press Read Gumroad.")
+            return
+        self._show_reading({
+            "store": gumroad.STORE,
+            "source": reading.get("source", gumroad.SOURCE),
+            "read_at": reading.get("read_at", stores.NOT_READ),
+            "figures": reading.get("figures", {}),
+            "notes": reading.get("notes", []),
+            "health": store.get("can_sell"),
+            "health_note": store.get("health_note", stores.NOT_READ),
+        }, None)
+
+    def _show_reading(self, reading: dict, recorded) -> None:
+        dialog = tk.Toplevel(self.root)
+        dialog.title("THE LEDGER HANDSHAKE — Gumroad reading")
+        dialog.configure(bg=PANEL)
+        dialog.transient(self.root)
+        dialog.geometry("820x500")
+        tk.Label(dialog, text="Gumroad — the reading", font=self.font(20, "bold"), bg=PANEL, fg=INK).pack(
+            anchor="w", padx=20, pady=(16, 4)
+        )
+        lines = gumroad.reading_lines(reading)
+        if recorded is not None:
+            lines.append(f"New sales recorded in the Ledger: {recorded}.")
+        text = tk.Text(dialog, font=("Courier", 12), bg="#ffffff", fg=INK, wrap="word", relief="flat")
+        text.pack(fill="both", expand=True, padx=20, pady=(4, 10))
+        text.insert("1.0", "\n".join(lines))
+        text.config(state="disabled")
+        tk.Button(
+            dialog, text="Close", font=self.font(15, "bold"), bg="#e2dac6", fg=INK,
+            activebackground="#d6cdb6", padx=14, pady=8, relief="raised", bd=2,
+            cursor="hand2", command=dialog.destroy,
+        ).pack(anchor="e", padx=20, pady=(0, 14))
 
     # -- the vault tab (the Handshake) -----------------------------------
 

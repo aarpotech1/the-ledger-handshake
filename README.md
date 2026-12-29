@@ -10,15 +10,16 @@ One line: *Every store on one page, every dollar counted, zero counted as zero �
 - **One handshake between them** — the Ledger holds no passwords of its own: it asks the open vault for the key it needs, uses it, and keeps nothing.
 
 ## Status
-FIRST MERGED BUILD — the Handshake's vault and verifier carried in with their counted tests; the merged window (`face.py`), the ledger book, wallet, stores, bell, Health Check and the handshake bridge built for the merge. The Gumroad and eBay readers join next; the roadmap at the bottom of the chat carries the steps.
+THE GUMROAD READER HAS LANDED — the Handshake's vault and verifier carried in with their counted tests; the merged window (`face.py`), the ledger book, wallet, stores, bell, Health Check and the handshake bridge built for the merge; and the Gumroad reader now reads the owner's own Gumroad through the open vault's key. Put a Gumroad entry in the Vault tab with the API access token as its password, then press **Read Gumroad** on the Stores tab. The eBay reader joins next; the roadmap at the bottom of the chat carries the steps.
 
-To run: `pip install -r requirements.txt`, then `python3 face.py`. Tests: `python3 tests/test_vault.py`, `python3 tests/test_verifier.py`, `python3 tests/test_book.py`.
+To run: `pip install -r requirements.txt`, then `python3 face.py`. Tests: `python3 tests/test_vault.py`, `python3 tests/test_verifier.py`, `python3 tests/test_book.py`, `python3 tests/test_gumroad.py`.
 
 ## Files
 - `face.py` — the one window: ON/OFF switch, Wallet, Stores, Vault, Health
 - `vault.py`, `verifier.py` — carried from The Handshake, engine unchanged
 - `handshake_bridge.py` — the Ledger asks the open vault for a key and keeps nothing
 - `book.py`, `wallet.py`, `stores.py`, `bell.py` — the Ledger: records, money screen, stores and health, alerts and sounds
+- `gumroad.py` — the Gumroad reader: listings with the duplicate alarm, traffic, sales, fees, payouts and their gates, store health; the key comes from the open vault and is kept nowhere
 - `health.py` — the Health Check: stale-key alarm and Account Map
 - `tests/` — the counted tests
 
