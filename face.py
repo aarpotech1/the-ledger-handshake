@@ -11,16 +11,22 @@ Run:  python3 face.py [vault file path]
 
 from __future__ import annotations
 
+import os
 import sys
 import tkinter as tk
-from tkinter import messagebox, ttk
+from tkinter import filedialog, messagebox, ttk
 
+import alerts
+import backup
 import bell
 import book
+import codes
 import ebay
 import gumroad
 import handshake_bridge
 import health
+import setup_assistant
+import statement
 import stores
 import vault
 import verifier
@@ -65,6 +71,8 @@ class LedgerHandshakeFace:
         self.health = health.Health(health_path)
         self.bell = bell.Bell(self._ring)
         self.watch = watch.Watch()
+        self.alert_log = alerts.Alerts()
+        self.codes = codes.CodeDiscipline()
         self.selected_index: int | None = None
         self.form_vars: dict[str, tk.StringVar] = {}
         self.gate_vars: list[tk.StringVar] = []
@@ -194,14 +202,17 @@ class LedgerHandshakeFace:
         self.tab_stores = tk.Frame(self.notebook, bg=BG)
         self.tab_vault = tk.Frame(self.notebook, bg=BG)
         self.tab_health = tk.Frame(self.notebook, bg=BG)
+        self.tab_alerts = tk.Frame(self.notebook, bg=BG)
         self.notebook.add(self.tab_wallet, text="Wallet")
         self.notebook.add(self.tab_stores, text="Stores")
         self.notebook.add(self.tab_vault, text="Vault")
         self.notebook.add(self.tab_health, text="Health")
+        self.notebook.add(self.tab_alerts, text="Alerts")
         self._build_wallet_tab()
         self._build_stores_tab()
         self._build_vault_tab()
         self._build_health_tab()
+        self._build_alerts_tab()
         self.notebook.bind("<<NotebookTabChanged>>", lambda event: self._refresh_all())
 
     def _make_tree(self, parent, columns, headings, height=6):
@@ -225,6 +236,11 @@ class LedgerHandshakeFace:
                 top, text=period, value=period, variable=self.period_var, font=self.font(14),
                 bg=BG, fg=INK, activebackground=BG, selectcolor=PANEL, command=self._refresh_wallet,
             ).pack(side="left", padx=(12 if index == 0 else 4, 0))
+        tk.Button(
+            top, text="Export statement", font=self.font(12, "bold"), bg="#e2dac6", fg=INK,
+            activebackground="#d6cdb6", padx=8, pady=5, relief="raised", bd=2,
+            cursor="hand2", command=self._export_statement,
+        ).pack(side="right")
 
         panel = tk.Frame(self.tab_wallet, bg=PANEL, highlightbackground=LINE, highlightthickness=2)
         panel.pack(fill="x", pady=(4, 10))
@@ -384,7 +400,9 @@ class LedgerHandshakeFace:
         for key, label, default, options in fields:
             tk.Label(box, text=label, font=self.font(14, "bold"), bg=PANEL, fg=INK).pack(anchor="w", pady=(6, 2))
             var = tk.StringVar(value=default)
-            if options:
+            if options == "password":
+                tk.Entry(box, textvariable=var, show="\u2022", font=self.font(15), bg="#ffffff", fg=INK, width=44).pack(anchor="w")
+            elif options:
                 ttk.Combobox(
                     box, textvariable=var, values=list(options), state="readonly", font=self.font(14),
                 ).pack(anchor="w")
@@ -396,7 +414,7 @@ class LedgerHandshakeFace:
             values = {key: var.get() for key, var in holders.items()}
             try:
                 on_submit(values)
-            except (book.BookError, stores.StoreError, ValueError, KeyError) as exc:
+            except (backup.BackupError, book.BookError, stores.StoreError, ValueError, KeyError) as exc:
                 self.sound("error")
                 messagebox.showerror("THE LEDGER HANDSHAKE", str(exc), parent=dialog)
                 return
@@ -462,6 +480,7 @@ class LedgerHandshakeFace:
             if kind == "sale":
                 first = sum(1 for item in self.book.records() if item["kind"] == "sale") == 1
                 alert = self.bell.sale(record["store"], record["item"], record["amount"], first)
+                self._log_alert(alert["kind"], record["store"], alert["message"], record["source"])
                 self._say(alert["message"])
             else:
                 self._say(
@@ -529,7 +548,8 @@ class LedgerHandshakeFace:
         for sale in result.get("new_sales", []):
             first = prior_sales == 0
             prior_sales += 1
-            self.bell.sale(name, sale["item"], sale["amount"], first)
+            alert = self.bell.sale(name, sale["item"], sale["amount"], first)
+            self._log_alert(alert["kind"], name, alert["message"], result["reading"].get("source", ""))
 
     def _read_one(self, name: str, reader) -> None:
         result, error = self._read_store(name, reader)
@@ -545,6 +565,7 @@ class LedgerHandshakeFace:
         self._ring_sales(name, result)
         for alert in self.watch.observe(name, result["reading"]):
             self.bell.alert(alert["kind"], alert["message"])
+            self._log_alert(alert["kind"], name, alert["message"], result["reading"].get("source", ""))
         book.save_book(self.book, self.book_path)
         self._refresh_all()
         self.sound("ok")
@@ -633,6 +654,7 @@ class LedgerHandshakeFace:
             self._ring_sales(name, result)
             for alert in self.watch.observe(name, result["reading"]):
                 self.bell.alert(alert["kind"], alert["message"])
+                self._log_alert(alert["kind"], name, alert["message"], result["reading"].get("source", ""))
         book.save_book(self.book, self.book_path)
         self._refresh_all()
         self.sound("ok")
@@ -666,11 +688,249 @@ class LedgerHandshakeFace:
             f"· last sweep: {last} · report on change only"
         )
 
+    # -- the Alerts log --------------------------------------------------
+
+    def _log_alert(self, kind: str, store: str, message: str, source: str = "") -> None:
+        try:
+            self.alert_log.add(kind, store, message, source)
+        except ValueError:
+            return
+        self._refresh_alerts()
+
+    def _build_alerts_tab(self) -> None:
+        top = tk.Frame(self.tab_alerts, bg=BG)
+        top.pack(fill="x", pady=(12, 6))
+        tk.Label(top, text="The Alerts", font=self.font(20, "bold"), bg=BG, fg=INK).pack(side="left")
+        for text, command in (
+            ("Mark Read", self._mark_alert_read),
+            ("Mark All Read", self._mark_all_alerts_read),
+            ("Clear Log", self._clear_alerts),
+        ):
+            tk.Button(
+                top, text=text, font=self.font(12, "bold"), bg="#e2dac6", fg=INK,
+                activebackground="#d6cdb6", padx=8, pady=6, relief="raised", bd=2,
+                cursor="hand2", command=command,
+            ).pack(side="right", padx=(8, 0))
+        self.alerts_list = tk.Listbox(
+            self.tab_alerts, font=self.font(13), bg=PANEL, fg=INK, selectbackground=ACCENT,
+            selectforeground="#ffffff", activestyle="none", height=18, relief="flat",
+            highlightbackground=LINE, highlightthickness=2,
+        )
+        self.alerts_list.pack(fill="both", expand=True, pady=(4, 6))
+
+    def _refresh_alerts(self) -> None:
+        if not hasattr(self, "alerts_list"):
+            return
+        self.alerts_list.delete(0, "end")
+        rows = self.alert_log.rows()
+        for alert in rows:
+            mark = "*" if not alert["read"] else " "
+            source = f" · {alert['source']}" if alert["source"] else ""
+            self.alerts_list.insert(
+                "end",
+                f"{mark} [{alert['kind'].upper()}] {alert['store']} — {alert['message']} ({alert['at']}{source})",
+            )
+        if not rows:
+            self.alerts_list.insert("end", "Nothing has moved since the last sweep.")
+        unread = self.alert_log.unread()
+        self.notebook.tab(self.tab_alerts, text=f"Alerts ({unread})" if unread else "Alerts")
+
+    def _mark_alert_read(self) -> None:
+        selection = self.alerts_list.curselection()
+        if not selection:
+            self.sound("tap")
+            self._say("Pick an alert in the list first, then press Mark Read.")
+            return
+        rows = self.alert_log.rows()
+        if selection[0] < len(rows):
+            self.alert_log.mark_read(rows[selection[0]]["id"])
+        self._refresh_alerts()
+        self.sound("ok")
+        self._say("Alert marked read.")
+
+    def _mark_all_alerts_read(self) -> None:
+        self.alert_log.mark_all_read()
+        self._refresh_alerts()
+        self.sound("ok")
+        self._say("Every alert marked read.")
+
+    def _clear_alerts(self) -> None:
+        self.alert_log.clear()
+        self._refresh_alerts()
+        self.sound("ok")
+        self._say("The alert log is cleared.")
+
+    # -- the code discipline, the assistant, the statement and the backup
+
+    def _show_code_road(self, entry: dict) -> None:
+        site = str(entry.get("site", "")).strip()
+        if not site:
+            self.code_var.set("This key has no site — no code road to show.")
+            return
+        count = self.codes.count_for(site)
+        limit = self.codes.limit_for(site)
+        line = (
+            f"{codes.road_for(entry)} · code requests today: {count} of {limit} "
+            f"({max(0, limit - count)} left)"
+        )
+        warning = self.codes.warning_for(site)
+        if warning:
+            line += f" · {warning}"
+        self.code_var.set(line)
+
+    def _record_code_request(self) -> None:
+        if not self.vault.is_open:
+            return
+        if self.selected_index is None or self.selected_index >= len(self.vault.entries):
+            self.sound("tap")
+            self._say("Select a key in the list first, then record the code request.")
+            return
+        entry = self.vault.entries[self.selected_index]
+        site = str(entry.get("site", "")).strip()
+        if not site:
+            self.sound("error")
+            self._say("That key has no site to count a code request against.")
+            return
+        warning = self.codes.warning_for(site)
+        if warning and not messagebox.askyesno(
+            "THE LEDGER HANDSHAKE", warning + "\n\nRecord the request anyway?"
+        ):
+            self.sound("tap")
+            return
+        row = self.codes.record_request(site)
+        self._show_code_road(entry)
+        self.sound("ok")
+        tail = "limit tripped" if row["tripped"] else f"{row['left']} left"
+        self._say(
+            f"Code request recorded for {site}: {row['count']} of {row['limit']} today, {tail}. "
+            f"Road: {codes.road_for(entry)}"
+        )
+
+    def _open_assistant(self) -> None:
+        if not self.is_on:
+            self.sound("tap")
+            self._say("Turn the book ON first, then open the Setup Assistant.")
+            return
+        setup_assistant.SetupAssistant(self)
+
+    def show_health_tab(self) -> None:
+        self.notebook.select(self.tab_health)
+
+    def _export_statement(self) -> None:
+        try:
+            text = statement.build(self.book, self.stores, self.period_var.get())
+        except ValueError as exc:
+            self.sound("error")
+            self._say(str(exc))
+            return
+        path = os.path.join(os.path.dirname(os.path.abspath(__file__)), statement.filename())
+        with open(path, "w", encoding="utf-8") as handle:
+            handle.write(text)
+        self.sound("ok")
+        self._say(f"Statement written: {os.path.basename(path)} — no password and no key inside.")
+        messagebox.showinfo(
+            "THE LEDGER HANDSHAKE",
+            f"Statement written for the period: {self.period_var.get()}.\n\n{path}\n\n"
+            "No password and no key is written in it.",
+        )
+
+    def _house_paths(self) -> dict:
+        here = os.path.dirname(os.path.abspath(__file__))
+        return {
+            "vault": self.vault.path,
+            "book": self.book_path or os.path.join(here, "ledger.book.json"),
+            "stores": self.stores.path,
+            "watch": self.watch.path,
+            "health": self.health.path,
+            "alerts": self.alert_log.path,
+        }
+
+    def _backup_dialog(self) -> None:
+        if not self.vault.is_open:
+            self.sound("tap")
+            self._say("Open the vault first — the backup is sealed with the vault's master password.")
+            return
+
+        def done(values):
+            path = backup.default_backup_path()
+            parts = backup.gather(self._house_paths())
+            backup.write_backup(path, values["password"], parts)
+            self.sound("ok")
+            self._say(f"Backup written: {backup.BACKUP_NAME} — sealed with the master password, no key inside.")
+
+        self._form_dialog(
+            "Back up the whole house",
+            "One file holds the vault, the ledger book, the stores with their last readings, the Watch settings, "
+            "the health marks and the alert log — sealed with the master password. Keep that password: the file "
+            "does not open without it.",
+            [("password", "Master password", "", "password")],
+            done,
+        )
+
+    def _restore_dialog(self) -> None:
+        if not self.is_on:
+            self.sound("tap")
+            return
+        path = filedialog.askopenfilename(
+            title="THE LEDGER HANDSHAKE — open a backup",
+            initialdir=os.path.dirname(backup.default_backup_path()),
+            filetypes=[("Ledger Handshake backup", "*.handshake"), ("All files", "*.*")],
+        )
+        if not path:
+            self.sound("tap")
+            return
+        paths = self._house_paths()
+
+        def done(values):
+            summary = backup.restore(path, values["password"], paths)
+            self.vault = vault.Vault(paths["vault"])
+            self.verifier = verifier.Verifier(self.vault)
+            try:
+                self.vault.open(values["password"])
+            except vault.VaultError:
+                self.vault.seal()
+            try:
+                self.book = book.load_book(paths["book"])
+            except book.BookError:
+                self.book = book.Book()
+            self.stores = stores.Stores(paths["stores"])
+            self.watch = watch.Watch(paths["watch"])
+            self.health = health.Health(paths["health"])
+            self.alert_log = alerts.Alerts(paths["alerts"])
+            self.selected_index = None
+            self._refresh_all()
+            self.sound("ok")
+            self._say(
+                f"Backup restored: {summary['written']} file(s), {summary['records']} ledger record(s), "
+                f"{summary['stores']} store(s), {summary['alerts']} alert(s)."
+            )
+
+        self._form_dialog(
+            "Restore a backup",
+            "Enter the master password the backup was sealed with. A file that does not open under it "
+            "changes nothing on this device.",
+            [("password", "Master password", "", "password")],
+            done,
+        )
+
     # -- the vault tab (the Handshake) -----------------------------------
 
     def _build_vault_tab(self) -> None:
         holder = tk.Frame(self.tab_vault, bg=BG)
         holder.pack(fill="both", expand=True)
+
+        road_row = tk.Frame(holder, bg=BG)
+        road_row.pack(fill="x", pady=(8, 2))
+        for text, command in (
+            ("Setup Assistant…", self._open_assistant),
+            ("Back Up the House…", self._backup_dialog),
+            ("Restore a Backup…", self._restore_dialog),
+        ):
+            tk.Button(
+                road_row, text=text, font=self.font(12, "bold"), bg="#e2dac6", fg=INK,
+                activebackground="#d6cdb6", padx=8, pady=6, relief="raised", bd=2,
+                cursor="hand2", command=command,
+            ).pack(side="left", padx=(0, 8))
 
         self.locked_frame = tk.Frame(holder, bg=PANEL, highlightbackground=LINE, highlightthickness=2)
         self.locked_title = tk.Label(self.locked_frame, text="The vault is sealed", font=self.font(22, "bold"), bg=PANEL, fg=INK)
@@ -712,7 +972,7 @@ class LedgerHandshakeFace:
         tk.Label(left, text="Keys in the vault", font=self.font(15, "bold"), bg=BG, fg=INK).pack(anchor="w")
         self.entry_list = tk.Listbox(
             left, font=self.font(14), bg=PANEL, fg=INK, selectbackground=ACCENT, selectforeground="#ffffff",
-            activestyle="none", width=28, height=14, exportselection=False, relief="flat",
+            activestyle="none", width=28, height=8, exportselection=False, relief="flat",
             highlightbackground=LINE, highlightthickness=2,
         )
         self.entry_list.pack(fill="both", expand=True)
@@ -724,12 +984,18 @@ class LedgerHandshakeFace:
             ("Second Gate…", self._gate_dialog),
             ("Mark Key Rejected", self.mark_rejected),
             ("Key Works Again", self.clear_rejected),
+            ("Record Code Request", self._record_code_request),
         ):
             tk.Button(
                 left, text=text, font=self.font(13, "bold"), bg="#e2dac6", fg=INK,
                 activebackground="#d6cdb6", padx=8, pady=6, relief="raised", bd=2,
                 cursor="hand2", command=command,
             ).pack(fill="x", pady=(6 if text == "New Entry" else 3, 0))
+        self.code_var = tk.StringVar(value="Select a key to see its code road.")
+        tk.Label(
+            left, textvariable=self.code_var, font=self.font(11), bg=BG, fg=MUTED,
+            justify="left", wraplength=230, anchor="w",
+        ).pack(fill="x", pady=(8, 0))
 
         form = tk.Frame(self.vault_open_frame, bg=PANEL, highlightbackground=LINE, highlightthickness=2)
         form.pack(side="left", fill="both", expand=True)
@@ -945,7 +1211,9 @@ class LedgerHandshakeFace:
         if not selection:
             return
         self.selected_index = selection[0]
-        self._load_form(self.vault.entries[self.selected_index])
+        entry = self.vault.entries[self.selected_index]
+        self._load_form(entry)
+        self._show_code_road(entry)
         self.sound("tap")
 
     def _clear_form(self) -> None:
@@ -1229,6 +1497,7 @@ class LedgerHandshakeFace:
         self._refresh_vault()
         self._refresh_health()
         self._refresh_watch_label()
+        self._refresh_alerts()
 
     def _on_close(self) -> None:
         if self.vault.is_open:

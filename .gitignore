@@ -5,4 +5,8 @@ handshake.vault
 ledger.book.json
 ledger.stores.json
 ledger.watch.json
+ledger.alerts.json
 handshake.health.json
+handshake.codes.json
+*.handshake
+ledger-handshake-statement-*.md
